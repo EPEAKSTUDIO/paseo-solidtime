@@ -11,7 +11,8 @@
     "client/",
     "server/",
     "shared/",
-    "LICENSE"
+    "LICENSE",
+    "assets/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",

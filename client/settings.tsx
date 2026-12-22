@@ -96,7 +96,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           <SettingsCard>
             <SettingsRow
               label="Logged from Paseo"
-              hint={`${duration(s.today.seconds)} in ${s.today.entries} entries${s.pendingWrites ? ` · ${s.pendingWrites} waiting to sync` : ""}`}
+              hint={`${duration(s.today.seconds)} in ${s.today.entries} ${s.today.entries === 1 ? "entry" : "entries"}${s.pendingWrites ? ` · ${s.pendingWrites} waiting to sync` : ""}`}
             />
             <SettingsRow
               label="Now"
