@@ -1,5 +1,7 @@
 # Solidtime time tracking for Paseo
 
+[![CI](https://github.com/EPEAKSTUDIO/paseo-solidtime/actions/workflows/ci.yml/badge.svg)](https://github.com/EPEAKSTUDIO/paseo-solidtime/actions/workflows/ci.yml)
+
 A [Paseo](https://paseo.sh) plugin that logs the time you spend on each workspace to its
 [Solidtime](https://www.solidtime.io) project, and optionally your agents' working time per
 provider. What it does for the user: [OVERVIEW.md](OVERVIEW.md).

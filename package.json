@@ -1,7 +1,7 @@
 {
   "name": "paseo-solidtime",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Logs the time you spend on each Paseo workspace to its Solidtime project",
   "files": [
     "paseo-plugin.json",
@@ -16,7 +16,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "check": "npm run typecheck && npm test && node scripts/check-manifest.mjs"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.21.6",
