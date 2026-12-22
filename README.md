@@ -4,6 +4,8 @@ A [Paseo](https://paseo.sh) plugin that logs the time you spend on each workspac
 [Solidtime](https://www.solidtime.io) project, and optionally your agents' working time per
 provider. What it does for the user: [OVERVIEW.md](OVERVIEW.md).
 
+<img src="assets/screenshot-picker.png" width="360" alt="The project picker above the composer"> <img src="assets/screenshot-new-project.png" width="360" alt="Creating a project from the picker">
+
 Works with Solidtime Cloud (`https://app.solidtime.io`) and self-hosted Solidtime (tested with
 0.25). Needs Paseo 0.21.6 or later. MIT licensed.
 

@@ -2,7 +2,11 @@
   "id": "solidtime",
   "name": "Solidtime time tracking",
   "description": "Logs the time you spend on each workspace to its Solidtime project, and agent time per provider",
-  "media": [],
+  "media": [
+    "assets/screenshot-picker.png",
+    "assets/screenshot-new-project.png",
+    "assets/screenshot-settings.png"
+  ],
   "requirements": {
     "paseo": ">=0.21.6"
   },
