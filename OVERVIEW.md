@@ -10,7 +10,7 @@ workspace's project, with the workspace's name as description and the `paseo` ta
 entries it created: it extends one while you stay, and moves them when you change the workspace's
 project. Fix anything else in Solidtime.
 
-Agents' own time is not counted as yours. Optionally, it is logged separately per provider
+Agents' own time is not counted as yours. Optionally, it is logged separately per provider, growing while each turn runs (even unattended, for hours),
 (Claude, Codex, Antigravity...), as placeholder members, for your own stats.
 
 ## Projects
@@ -58,4 +58,4 @@ and nothing anywhere else. Tokens stay in Paseo's settings on your daemon. State
 ## Limits
 
 Time on a workspace's terminal or file tabs, with no agent tab in front, is not counted. Repo
-defaults are per daemon. An agent turn already running when the plugin restarts is not logged.
+defaults are per daemon.

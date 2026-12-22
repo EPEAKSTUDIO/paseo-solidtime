@@ -79,7 +79,6 @@ export class TimeService {
   private agentClient: { client: SolidtimeClient; members: Map<string, string> } | null = null;
   private tracker: AttentionTracker;
   private workspaces = new Map<string, WorkspaceInfo>();
-  private pendingTurns = new Map<string, { start: number; provider: string; workspaceId: string | null }>();
   private syncing: Promise<void> | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private syncTimer: ReturnType<typeof setInterval> | null = null;
@@ -527,47 +526,139 @@ export class TimeService {
 
   // ---------------------------------------------------------------- agents
 
-  turnStarted(agent: { id: string; provider: string; workspaceId: string | null; background: boolean }): void {
-    if (!this.settings?.trackAgents || agent.background) return;
-    this.pendingTurns.set(agent.id, { start: this.now(), provider: agent.provider, workspaceId: agent.workspaceId });
+  /** The Paseo API from the latest hook or request: the plugin gets none at start. */
+  private paseo: PaseoApi | null = null;
+  private turnsReconciled = false;
+  /** Turns this process saw start: only turns saved before a restart need checking with Paseo. */
+  private turnsSeenStarting = new Set<string>();
+
+  usePaseo(paseo: PaseoApi): void {
+    this.paseo = paseo;
+  }
+
+  turnStarted(
+    agent: { id: string; provider: string; workspaceId: string | null; background: boolean },
+    turnId: string | null = null,
+    paseo?: PaseoApi,
+  ): void {
+    if (paseo) this.paseo = paseo;
+    if (!this.settings?.trackAgents || agent.background || !agent.workspaceId) return;
+    const now = this.now();
+    this.turnsSeenStarting.add(agent.id);
+    this.store.data.turns[agent.id] = {
+      start: now,
+      provider: agent.provider,
+      workspaceId: agent.workspaceId,
+      turnId,
+      recordId: null,
+      seen: now,
+    };
+    this.store.save();
   }
 
   async turnEnded(paseo: PaseoApi, agent: { id: string }): Promise<void> {
-    const pending = this.pendingTurns.get(agent.id);
-    this.pendingTurns.delete(agent.id);
-    if (!pending || !this.settings?.trackAgents || !pending.workspaceId) return;
-    const end = this.now();
-    if (end - pending.start < 5_000) return;
-    const info = await this.workspace(paseo, pending.workspaceId);
+    this.paseo = paseo;
+    await this.extendTurn(paseo, agent.id, this.now(), true);
+  }
+
+  /**
+   * Writes a running (or finished) turn into its agent record: the record's end moves to `end`.
+   * Turns of one agent less than AGENT_GAP_MS apart share a record.
+   */
+  private async extendTurn(paseo: PaseoApi, agentId: string, end: number, finished: boolean): Promise<void> {
+    const turn = this.store.data.turns[agentId];
+    if (!turn) return;
+    if (finished) delete this.store.data.turns[agentId];
+    else turn.seen = end;
+    this.store.save();
+    if (!this.settings?.trackAgents) return;
+    if (!turn.recordId && end - turn.start < 5_000) return;
+    const info = await this.workspace(paseo, turn.workspaceId);
     if (!info || info.mapping?.mode === "off") return;
-    const provider = providerFamily(pending.provider);
     const hasToken = Boolean(this.settings.agentApiToken.trim());
-    const previous = [...this.store.data.records]
-      .reverse()
-      .find((r) => r.kind === "agent" && r.agentId === agent.id && r.workspaceId === pending.workspaceId);
-    if (previous && !previous.error && pending.start - previous.end <= AGENT_GAP_MS) {
-      previous.end = end;
-      previous.turns = (previous.turns ?? 1) + 1;
-      previous.projectId = info.mapping?.projectId ?? previous.projectId;
-      previous.dirty = hasToken;
-    } else {
-      this.store.data.records.push({
-        id: `agent:${agent.id}:${pending.start}`,
-        kind: "agent",
-        workspaceId: pending.workspaceId,
-        workspaceTitle: info.title,
-        repoName: info.repoName,
-        projectId: info.mapping?.projectId ?? null,
-        start: pending.start,
-        end,
-        provider,
-        agentId: agent.id,
-        turns: 1,
-        entryId: null,
-        dirty: hasToken,
-        error: null,
-        attempts: 0,
-      });
+    let record = turn.recordId ? this.record(turn.recordId) : undefined;
+    if (!record) {
+      const previous = [...this.store.data.records]
+        .reverse()
+        .find((r) => r.kind === "agent" && r.agentId === agentId && r.workspaceId === turn.workspaceId);
+      if (previous && !previous.error && turn.start - previous.end <= AGENT_GAP_MS) {
+        record = previous;
+        record.turns = (record.turns ?? 1) + 1;
+      } else {
+        record = {
+          id: `agent:${agentId}:${turn.start}`,
+          kind: "agent",
+          workspaceId: turn.workspaceId,
+          workspaceTitle: info.title,
+          repoName: info.repoName,
+          projectId: info.mapping?.projectId ?? null,
+          start: turn.start,
+          end,
+          provider: providerFamily(turn.provider),
+          agentId,
+          turns: 1,
+          entryId: null,
+          dirty: hasToken,
+          error: null,
+          attempts: 0,
+        };
+        this.store.data.records.push(record);
+      }
+      const live = this.store.data.turns[agentId];
+      if (live) live.recordId = record.id;
+    }
+    record.end = Math.max(record.end, end);
+    record.projectId = info.mapping?.projectId ?? record.projectId;
+    record.dirty = hasToken;
+    this.store.save();
+  }
+
+  /**
+   * Before each write: running turns' entries grow to now. The first time (after a start or
+   * restart), also checks Paseo's running agents: a turn that ended while the plugin was down
+   * ends where it was last seen, and a turn that started while it was down is picked up from
+   * its real start.
+   */
+  async touchTurns(): Promise<void> {
+    const paseo = this.paseo;
+    if (!paseo) return;
+    if (!this.turnsReconciled) {
+      this.turnsReconciled = true;
+      await this.reconcileTurns(paseo).catch((error) =>
+        this.log.warn(`solidtime agent turns: ${(error as Error).message}`),
+      );
+    }
+    const now = this.now();
+    for (const agentId of Object.keys(this.store.data.turns)) {
+      await this.extendTurn(paseo, agentId, now, false);
+    }
+  }
+
+  private async reconcileTurns(paseo: PaseoApi): Promise<void> {
+    const result = await paseo.agents.list({ filter: { statuses: ["running"] } });
+    const running = new Map(
+      result.entries.filter((e) => e.agent.status === "running").map((e) => [e.agent.id, e.agent]),
+    );
+    for (const [agentId, turn] of Object.entries(this.store.data.turns)) {
+      if (this.turnsSeenStarting.has(agentId)) continue;
+      const agent = running.get(agentId);
+      const turnId = agent?.activeTurn?.turnId ?? null;
+      const sameTurn = agent && (!turn.turnId || !turnId || turn.turnId === turnId);
+      if (!sameTurn) await this.extendTurn(paseo, agentId, turn.seen, true);
+    }
+    if (!this.settings?.trackAgents) return;
+    for (const agent of running.values()) {
+      if (this.store.data.turns[agent.id] || agent.background || !agent.workspaceId) continue;
+      const startedAt = agent.activeTurn?.startedAt ? Date.parse(agent.activeTurn.startedAt) : NaN;
+      if (!Number.isFinite(startedAt)) continue;
+      this.store.data.turns[agent.id] = {
+        start: Math.min(startedAt, this.now()),
+        provider: agent.provider,
+        workspaceId: agent.workspaceId,
+        turnId: agent.activeTurn?.turnId ?? null,
+        recordId: null,
+        seen: this.now(),
+      };
     }
     this.store.save();
   }
@@ -603,14 +694,21 @@ export class TimeService {
 
   // ---------------------------------------------------------------- sync
 
+  /** Writes now; a request during a write runs once more after it, so nothing is skipped. */
   sync(): Promise<void> {
-    if (!this.syncing) {
-      this.syncing = this.syncOnce().finally(() => {
-        this.syncing = null;
+    if (this.syncing) {
+      this.syncAgain ??= this.syncing.then(() => {
+        this.syncAgain = null;
+        return this.sync();
       });
+      return this.syncAgain;
     }
+    this.syncing = this.syncOnce().finally(() => {
+      this.syncing = null;
+    });
     return this.syncing;
   }
+  private syncAgain: Promise<void> | null = null;
 
   private description(record: TimeRecord, account: Account): string {
     const title = record.workspaceTitle.trim();
@@ -626,6 +724,7 @@ export class TimeService {
   }
 
   private async syncOnce(): Promise<void> {
+    await this.touchTurns().catch((error) => this.log.warn(`solidtime agent turns: ${(error as Error).message}`));
     const account = await this.getAccount();
     if (!account) return;
     const openId = this.store.data.open?.id;

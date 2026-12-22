@@ -81,6 +81,10 @@ with people's time:
   Solidtime is left alone (`error` on the record). Records are kept 3 weeks.
 - Agent turns (`agent.turn.before/after`, background helpers skipped) of one agent less than 5 min
   apart make one entry for the provider's placeholder member, on the workspace's project.
+  A running turn's entry grows at each write, so long unattended turns show up in Solidtime while
+  they run. Running turns are saved to disk: after a restart, a turn still running goes on, one
+  that ended meanwhile stops where it was last seen, and one that started meanwhile is picked up
+  from its real start (Paseo's `activeTurn.startedAt`).
 
 ## Organization
 

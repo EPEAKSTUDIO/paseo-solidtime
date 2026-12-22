@@ -28,6 +28,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(beatRpc, async ({ workspaceId, platform }, { paseo }) => {
     await ready;
+    service.usePaseo(paseo);
     return { ok: await service.beat(paseo, workspaceId, platform) };
   });
 
@@ -70,8 +71,9 @@ export default function contribute(server: PluginServerContext) {
       await ready;
       await service.workspaceCreated(paseo, workspace.id);
     }),
-    server.addHook("agent.turn.before", async ({ agent }) => {
-      service.turnStarted(agent);
+    server.addHook("agent.turn.before", async ({ agent, turnId }, { paseo }) => {
+      await ready;
+      service.turnStarted(agent, turnId, paseo);
     }),
     server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
       await service.turnEnded(paseo, agent);

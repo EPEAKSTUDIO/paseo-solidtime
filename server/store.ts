@@ -40,6 +40,19 @@ export interface RepoDefault {
   at: string;
 }
 
+/** An agent turn in progress: its entry grows at each write, and it survives a restart. */
+export interface RunningTurn {
+  start: number;
+  provider: string;
+  workspaceId: string;
+  /** Paseo's id for the turn, when known: tells a new turn from the one we saw. */
+  turnId: string | null;
+  /** The record this turn writes to, once it is long enough to log. */
+  recordId: string | null;
+  /** Last time the turn was known to be running. */
+  seen: number;
+}
+
 export interface StoreData {
   version: 1;
   /** Keyed by lower-cased repo (Paseo project) name, which is the same on every daemon. */
@@ -47,9 +60,11 @@ export interface StoreData {
   /** The attention stretch in progress, to survive a restart. */
   open: (Segment & { workspaceTitle: string; repoName: string | null; projectId: string | null }) | null;
   records: TimeRecord[];
+  /** Agent turns in progress, by agent id. */
+  turns: Record<string, RunningTurn>;
 }
 
-const EMPTY: StoreData = { version: 1, repoDefaults: {}, open: null, records: [] };
+const EMPTY: StoreData = { version: 1, repoDefaults: {}, open: null, records: [], turns: {} };
 
 /** Records older than this, once synced, are dropped from the file. */
 const KEEP_MS = 21 * 24 * 3600 * 1000;

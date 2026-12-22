@@ -94,8 +94,16 @@ function fakeSolidtime(role = "employee") {
   };
 }
 
+/** Agents Paseo reports as running, for the turn checks after a restart. */
+const runningAgents: { id: string; provider: string; workspaceId: string; background?: boolean; activeTurn: { turnId: string; startedAt: string } }[] = [];
+
 function fakePaseo(workspaces: Record<string, { title: string; repo: string; metadata?: Record<string, unknown> }>) {
   const api = {
+    agents: {
+      async list() {
+        return { entries: runningAgents.map((agent) => ({ agent: { status: "running", background: false, ...agent } })) };
+      },
+    },
     workspaces: {
       ref(id: string) {
         const w = workspaces[id];
@@ -463,4 +471,62 @@ test("pending time is written every `syncMinutes`, rescheduled when the setting 
   s.service.setSettings({ ...settings, syncMinutes: 1 });
   t.mock.timers.tick(3 * 60_000);
   assert.equal(writes, 4, "one when the setting changes, then one a minute");
+});
+
+test("a long agent turn's entry grows at each write while it runs", async (t) => {
+  const s = await setup({ agentApiToken: "agent-token" });
+  t.after(() => s.service.stop());
+  await s.service.listProjects("", false);
+  const agent = { id: "a1", provider: "claude/claude-opus-5-5", workspaceId: "w1", background: false };
+  s.service.turnStarted(agent, "turn-1", s.paseo);
+  s.advance(10 * 60);
+  await s.service.sync();
+  assert.equal(s.solidtime.entries.size, 1, "already in Solidtime mid-turn");
+  assert.equal([...s.solidtime.entries.values()][0]!.end, "2026-12-21T09:10:00Z");
+  s.advance(20 * 60);
+  await s.service.sync();
+  assert.equal([...s.solidtime.entries.values()][0]!.end, "2026-12-21T09:30:00Z");
+  // Steering mid-turn: the turn ends and a new one starts at once; same entry.
+  await s.service.turnEnded(s.paseo, agent);
+  s.service.turnStarted(agent, "turn-2", s.paseo);
+  s.advance(5 * 60);
+  await s.service.turnEnded(s.paseo, agent);
+  await s.service.sync();
+  assert.equal(s.solidtime.entries.size, 1);
+  const entry = [...s.solidtime.entries.values()][0]!;
+  assert.equal(entry.end, "2026-12-21T09:35:00Z");
+  assert.match(entry.description!, /2 turns/);
+});
+
+test("after a restart: a turn still running goes on, one that ended stops where last seen, one started meanwhile is picked up", async () => {
+  const s = await setup({ agentApiToken: "agent-token" });
+  await s.service.listProjects("", false);
+  const a1 = { id: "a1", provider: "claude", workspaceId: "w1", background: false };
+  const a2 = { id: "a2", provider: "codex", workspaceId: "w2", background: false };
+  s.service.turnStarted(a1, "t1", s.paseo);
+  s.service.turnStarted(a2, "t2", s.paseo);
+  s.advance(5 * 60);
+  await s.service.stop(); // e.g. a plugin update at 09:05
+  // While it was down (10 minutes): a1 kept working, a2 finished, a3 started at 09:08.
+  runningAgents.length = 0;
+  runningAgents.push(
+    { id: "a1", provider: "claude", workspaceId: "w1", activeTurn: { turnId: "t1", startedAt: "2026-12-21T09:00:00Z" } },
+    { id: "a3", provider: "claude", workspaceId: "w2", activeTurn: { turnId: "t3", startedAt: "2026-12-21T09:08:00Z" } },
+  );
+  const store = new Store((s.store as unknown as { dir: string }).dir);
+  const later = s.clock + 10 * 60 * 1000;
+  const service = new TimeService({ info() {}, warn() {} }, store, () => later);
+  await service.start();
+  service.setSettings({ ...settings, agentApiToken: "agent-token" });
+  await service.listProjects("", false);
+  service.usePaseo(s.paseo);
+  await service.sync();
+  await service.stop();
+  runningAgents.length = 0;
+  const byAgent = new Map(store.data.records.filter((r) => r.kind === "agent").map((r) => [r.agentId, r]));
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  assert.equal(iso(byAgent.get("a1")!.end), "2026-12-21T09:15:00Z", "still running: up to now");
+  assert.equal(iso(byAgent.get("a2")!.end), "2026-12-21T09:05:00Z", "ended unseen: where last seen");
+  assert.equal(iso(byAgent.get("a3")!.start), "2026-12-21T09:08:00Z", "started while down: real start");
+  assert.equal(iso(byAgent.get("a3")!.end), "2026-12-21T09:15:00Z");
 });
