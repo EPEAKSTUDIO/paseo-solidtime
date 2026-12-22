@@ -7,6 +7,19 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
+    ignore:
+      # Provided by the Paseo app at run time: move these with Paseo releases, by hand.
+      - dependency-name: "@getpaseo/plugin"
+      - dependency-name: react
+      - dependency-name: react-native
+      - dependency-name: "@types/react"
+      - dependency-name: "@tanstack/react-query"
+      - dependency-name: zod
+      # Majors by hand (typecheck changes).
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
